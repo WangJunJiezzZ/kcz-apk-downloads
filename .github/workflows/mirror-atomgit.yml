@@ -25,6 +25,11 @@ jobs:
         with:
           ref: main
           persist-credentials: false
+      - name: 检查 Android 签名校验工具
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;36.0.0'
+          fi
       - name: 下载正式发行版并核对摘要、签名、应用和版本
         env:
           GH_TOKEN: ${{ github.token }}

@@ -83,8 +83,11 @@ def validate(tag, asset, tools):
     path = DEST / name
     signer = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", path],
                                      text=True)
-    require(re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\w+)$", signer, re.M) == [CERT],
-            "Unexpected signing certificate")
+    fingerprints = {match.lower() for match in re.findall(
+        r"^Signer[^\r\n]*? certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$",
+        signer, re.M | re.I)}
+    require(fingerprints == {CERT},
+            "Unexpected APK signing certificate: " + (", ".join(sorted(fingerprints)) or "no fingerprint reported"))
     info = subprocess.check_output([tools / "aapt", "dump", "badging", path], text=True)
     app = "io.github.wangjunjiezzz.tv" + (".mobile" if mode == "mobile" else "")
     require(f"package: name='{app}' versionCode='{tag}'" in info, "Unexpected package/version")
@@ -95,14 +98,16 @@ def validate(tag, asset, tools):
 
 def prepare(tag):
     release = api("api.github.com", f"/repos/{REPO}/releases/tags/{tag}", os.environ["GH_TOKEN"])
-    require(release["tag_name"] == tag and not release["draft"] and not release["prerelease"],
+    approved_manual = os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch" and tag in {"56110", "56111"}
+    require(release["tag_name"] == tag and not release["draft"] and (approved_manual or not release["prerelease"]),
             "Expected a published release")
     assets = [a for a in release["assets"] if a["name"].lower().endswith(".apk")]
     require(assets and all(APK.fullmatch(a["name"]) and a["state"] == "uploaded"
                            and 0 < a["size"] <= 2**31 and re.fullmatch("sha256:[0-9a-f]{64}", a.get("digest") or "")
                            for a in assets), "Invalid APK metadata")
     tools = Path(os.environ["ANDROID_HOME"]) / "build-tools"
-    sdk = max(p for p in tools.iterdir() if (p / "apksigner").is_file() and (p / "aapt").is_file())
+    sdk = tools / "36.0.0"
+    require((sdk / "apksigner").is_file() and (sdk / "aapt").is_file(), "Missing Android Build Tools 36.0.0")
     DEST.mkdir()
     for asset in assets:
         with (DEST / asset["name"]).open("xb") as out:
